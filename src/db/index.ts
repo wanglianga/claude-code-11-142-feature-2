@@ -12,9 +12,11 @@
 import type { Scene } from '../engine/devices';
 import type { TraceState } from '../engine/tracer';
 import type { SchedulePolicy } from '../engine/devices';
+import type { PolarProjectDoc } from '../polar/model';
 
 const DB_NAME = 'beam-splitting-lab';
-const DB_VERSION = 1;
+// v2：新增 polarProjects（偏振设计模式工程，含撤销历史与搜索/确认快照）
+const DB_VERSION = 2;
 
 export interface SceneRecord {
   id: string;
@@ -44,6 +46,19 @@ export interface ExperimentRecord {
 export interface AppMeta {
   key: 'app';
   currentSceneId: string | null;
+  /** 当前顶层模式：分光实验台 / 偏振设计 */
+  mode?: 'beam' | 'polar';
+  currentPolarProjectId?: string | null;
+}
+
+/** 偏振设计工程记录：文档 + 撤销/重做栈（与 SceneRecord 同构） */
+export interface PolarProjectRecord {
+  id: string;
+  doc: PolarProjectDoc;
+  past: PolarProjectDoc[];
+  future: PolarProjectDoc[];
+  createdAt: number;
+  updatedAt: number;
 }
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -63,6 +78,9 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains('appmeta')) {
         db.createObjectStore('appmeta', { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains('polarProjects')) {
+        db.createObjectStore('polarProjects', { keyPath: 'id' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -148,11 +166,37 @@ export async function putAppMeta(meta: AppMeta): Promise<void> {
   await tx('appmeta', 'readwrite', (s) => s.put(meta));
 }
 
+/** 读-改-写应用元数据，避免一个模式的保存动作清掉另一个模式的字段 */
+export async function patchAppMeta(patch: Partial<AppMeta>): Promise<AppMeta> {
+  const current = await getAppMeta();
+  const next: AppMeta = { ...current, ...patch, key: 'app' };
+  await putAppMeta(next);
+  return next;
+}
+
+// ---------------- 偏振设计工程 ----------------
+
+export async function putPolarProject(rec: PolarProjectRecord): Promise<void> {
+  await tx('polarProjects', 'readwrite', (s) => s.put(rec));
+}
+
+export async function getPolarProject(id: string): Promise<PolarProjectRecord | undefined> {
+  return tx('polarProjects', 'readonly', (s) => s.get(id) as IDBRequest<PolarProjectRecord | undefined>);
+}
+
+export async function listPolarProjects(): Promise<PolarProjectRecord[]> {
+  return tx('polarProjects', 'readonly', (s) => s.getAll() as IDBRequest<PolarProjectRecord[]>);
+}
+
+export async function deletePolarProject(id: string): Promise<void> {
+  await tx('polarProjects', 'readwrite', (s) => s.delete(id));
+}
+
 /** 调试/维护：清空全部本地数据 */
 export async function wipeAll(): Promise<void> {
   const db = await openDb();
   await Promise.all(
-    ['scenes', 'experiments', 'appmeta'].map(
+    ['scenes', 'experiments', 'appmeta', 'polarProjects'].map(
       (name) =>
         new Promise<void>((resolve, reject) => {
           const t = db.transaction(name, 'readwrite');

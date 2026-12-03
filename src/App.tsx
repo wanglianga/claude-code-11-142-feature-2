@@ -1,158 +1,59 @@
-import { useRef } from 'react';
-import { useLab } from './state/useLab';
-import { SCENARIOS } from './engine/scenarios';
-import { buildConfirmationSvg, buildExport, parseExport } from './engine/export';
-import { downloadText, readTextFile, safeFileName } from './ui/download';
-import SceneSvg from './ui/SceneSvg';
-import { DevicePanel, LedgerPanel, TracePanel } from './ui/Panels';
-import { BranchTree, ExperimentList } from './ui/BranchTree';
+import { useEffect, useState } from 'react';
+import BeamMode from './ui/BeamMode';
+import PolarMode from './polar/PolarMode';
+import { getAppMeta, patchAppMeta } from './db';
 
+export type AppMode = 'beam' | 'polar';
+
+/**
+ * 应用外壳：在「分光实验台」与独立的「偏振设计模式」之间切换。
+ * 两种模式各自拥有画布/撤销/IndexedDB 工程保存，互不共享计算状态；
+ * 选择会写入 appmeta，刷新后回到上次模式。
+ */
 export default function App() {
-  const lab = useLab();
-  const fileRef = useRef<HTMLInputElement | null>(null);
+  const [mode, setMode] = useState<AppMode>('beam');
 
-  if (!lab.ready) {
-    return <div className="boot">正在打开本地实验台（IndexedDB）…</div>;
-  }
+  useEffect(() => {
+    let cancelled = false;
+    void getAppMeta().then((meta) => {
+      if (!cancelled && meta.mode === 'polar') setMode('polar');
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-  const readOnly = lab.viewingKey !== null;
-
-  const onExportJson = () => {
-    if (!lab.scene) return;
-    const bundle = buildExport(
-      lab.scene,
-      lab.settings,
-      lab.tracer?.state ?? null,
-      lab.ledger,
-      Date.now(),
-    );
-    downloadText(`${safeFileName(lab.scene.name)}.json`, JSON.stringify(bundle, null, 2), 'application/json');
-  };
-
-  const onExportSvg = () => {
-    if (!lab.scene) return;
-    const svg = buildConfirmationSvg(lab.tracer?.state ?? null, lab.scene, lab.ledger);
-    downloadText(`${safeFileName(lab.scene.name)}.svg`, svg, 'image/svg+xml');
-  };
-
-  const onImport = async (file: File) => {
-    try {
-      const text = await readTextFile(file);
-      const bundle = parseExport(text);
-      await lab.actions.importBundle(bundle);
-      window.alert(`导入成功，已按装置读回重算：${bundle.scene.name}`);
-    } catch (e) {
-      window.alert(`导入失败：${(e as Error).message}`);
-    }
+  const switchMode = (next: AppMode) => {
+    setMode(next);
+    void patchAppMeta({ mode: next });
   };
 
   return (
-    <div className="app">
-      <header className="topbar">
-        <div className="brand">🔦 分光实验台 <span>Beam Splitting Lab</span></div>
-        <div className="toolbar">
-          <label className="scene-select">
-            装置
-            <select
-              value={lab.sceneRecord?.id ?? ''}
-              onChange={(e) => void lab.actions.openScene(e.target.value)}
-            >
-              {lab.allScenes.map((s) => (
-                <option key={s.id} value={s.id}>{s.scene.name}</option>
-              ))}
-            </select>
-          </label>
-          <label className="scene-select">
-            载入教学场景
-            <select
-              value=""
-              onChange={(e) => {
-                const def = SCENARIOS.find((s) => s.key === e.target.value);
-                if (def) lab.actions.createScene(def.build());
-              }}
-            >
-              <option value="">— 选择后新建 —</option>
-              {SCENARIOS.map((s) => (
-                <option key={s.key} value={s.key} title={s.description}>{s.title}</option>
-              ))}
-            </select>
-          </label>
-          <button onClick={lab.actions.undo} disabled={!lab.sceneRecord?.past.length}>撤销</button>
-          <button onClick={lab.actions.redo} disabled={!lab.sceneRecord?.future.length}>重做</button>
-          <button onClick={onExportJson} disabled={!lab.scene}>导出 JSON</button>
-          <button onClick={onExportSvg} disabled={!lab.scene}>确认 SVG</button>
-          <button onClick={() => fileRef.current?.click()} disabled={!lab.scene}>导入 JSON</button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="application/json,.json"
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) void onImport(f);
-              e.target.value = '';
-            }}
-          />
+    <div className="mode-shell">
+      <div className="mode-bar">
+        <div className="brand">
+          🧪 光学实验工作台 <span>Optics Lab Workbench</span>
+        </div>
+        <div className="mode-switch" role="tablist" aria-label="模式切换">
           <button
-            className="danger"
-            disabled={!lab.sceneRecord}
-            onClick={() => {
-              if (lab.sceneRecord && window.confirm(`删除装置「${lab.sceneRecord.scene.name}」及其全部实验？`)) {
-                void lab.actions.removeScene(lab.sceneRecord.id);
-              }
-            }}
+            role="tab"
+            aria-selected={mode === 'beam'}
+            className={mode === 'beam' ? 'mode-tab active' : 'mode-tab'}
+            onClick={() => switchMode('beam')}
           >
-            删除装置
+            🔦 分光实验台
+          </button>
+          <button
+            role="tab"
+            aria-selected={mode === 'polar'}
+            className={mode === 'polar' ? 'mode-tab active' : 'mode-tab'}
+            onClick={() => switchMode('polar')}
+          >
+            🧭 偏振设计模式
           </button>
         </div>
-      </header>
-
-      <main className="layout">
-        <aside className="sidebar left">
-          <DevicePanel lab={lab} />
-          <TracePanel lab={lab} />
-        </aside>
-
-        <section className="canvas-wrap">
-          {lab.scene && (
-            <>
-              <div className="canvas-head">
-                <h1>{lab.scene.name}</h1>
-                <div className="meta-line">
-                  视野 {lab.scene.viewport.w}×{lab.scene.viewport.h} · 内容签名 {lab.signature}
-                </div>
-                {readOnly && (
-                  <div className="old-banner">
-                    正在只读查看旧实验 {lab.viewingKey}，画布编辑已停用。
-                    <button className="mini" onClick={lab.actions.backToCurrent}>回到当前装置</button>
-                  </div>
-                )}
-              </div>
-              <SceneSvg
-                scene={lab.scene}
-                tracer={lab.tracer}
-                selectedBranchId={lab.selectedBranchId}
-                validation={lab.validation}
-                readOnly={readOnly}
-                onSelectBranch={lab.actions.setSelectedBranchId}
-                beginInteraction={lab.actions.beginInteraction}
-                applyInteraction={lab.actions.applyInteraction}
-                endInteraction={lab.actions.endInteraction}
-              />
-              <p className="hint canvas-hint">
-                拖动器件本体平移，拖端点/角点变形，拖发射器粉色手柄旋转方向；点击光路选择支路。
-                视野边界固定包住全部器件，越界拖拽被夹回视野内。
-              </p>
-            </>
-          )}
-        </section>
-
-        <aside className="sidebar right">
-          <LedgerPanel lab={lab} />
-          <BranchTree lab={lab} />
-          <ExperimentList lab={lab} />
-        </aside>
-      </main>
+      </div>
+      {mode === 'beam' ? <BeamMode /> : <PolarMode />}
     </div>
   );
 }

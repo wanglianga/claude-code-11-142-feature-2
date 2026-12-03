@@ -19,7 +19,7 @@ import {
   getSceneRecord,
   listExperimentsOfScene,
   listSceneRecords,
-  putAppMeta,
+  patchAppMeta,
   putExperiment,
   putSceneRecord,
   type ExperimentRecord,
@@ -95,7 +95,7 @@ export function useLab() {
           updatedAt: Date.now(),
         };
         await putSceneRecord(rec);
-        await putAppMeta({ key: 'app', currentSceneId: rec.id });
+        await patchAppMeta({ currentSceneId: rec.id });
         scenes = [rec];
       }
       if (cancelled) return;
@@ -148,7 +148,7 @@ export function useLab() {
   const saveScene = useCallback((rec: SceneRecord) => {
     setSceneRecord(rec);
     persistScene(rec);
-    void putAppMeta({ key: 'app', currentSceneId: rec.id });
+    void patchAppMeta({ currentSceneId: rec.id });
     setAllScenes((prev) => {
       const idx = prev.findIndex((s) => s.id === rec.id);
       const next = [...prev];
@@ -172,7 +172,7 @@ export function useLab() {
           updatedAt: Date.now(),
         };
         persistScene(rec);
-        void putAppMeta({ key: 'app', currentSceneId: rec.id });
+        void patchAppMeta({ currentSceneId: rec.id });
         setAllScenes((old) => {
           const idx = old.findIndex((s) => s.id === rec.id);
           const next = [...old];
